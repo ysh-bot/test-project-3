@@ -1,0 +1,45 @@
+# The two checks that the test pull requests of the PR lifecycle reconciler
+# need: one that a pull request can fail on purpose, and the label check.
+
+name: 'PR Checks'
+
+on:
+  # `pull_request_target` runs without the approval that GitHub asks for on
+  # the first pull request of a fork. No job checks out or runs the code of
+  # the pull request.
+  pull_request_target:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Fail when the pull request adds a file named BROKEN
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename')
+          if grep -qx 'BROKEN' <<<"$files"; then
+            echo "::error::The pull request adds the file BROKEN."
+            exit 1
+          fi
+
+  # The reconciler passes over a failed check of this name, because only a
+  # maintainer can add the label.
+  check-label:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail when the pull request has no changelog label
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          if ! jq -e 'any(startswith("changelog:"))' <<<"$LABELS" >/dev/null; then
+            echo "::error::The pull request has no label that starts with 'changelog:'."
+            exit 1
+          fi
